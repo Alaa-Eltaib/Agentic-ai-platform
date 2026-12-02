@@ -1,7 +1,7 @@
-import json
-import re
 from typing import Any
 
+from pulseflow.agents.json_utils import parse_model_json, snippet
+from pulseflow.agents.language import detect_language, free_text_instruction
 from pulseflow.llm.client import OllamaClient
 
 CATEGORIES = [
@@ -12,6 +12,23 @@ CATEGORIES = [
     "Access/Permissions",
     "Billing",
 ]
+
+# A small model sometimes translates the category name when the ticket is in
+# Arabic. These are accepted and mapped back to the exact English value.
+CATEGORY_ALIASES = {
+    "الشبكات": "Network",
+    "الشبكة": "Network",
+    "أعطال البرمجيات": "Software Failure",
+    "البرمجيات": "Software Failure",
+    "الحسابات والصلاحيات": "Access/Permissions",
+    "الصلاحيات": "Access/Permissions",
+    "المرافق والتجهيزات": "Facilities",
+    "المرافق": "Facilities",
+    "أعطال الأجهزة الطبية": "Medical Equipment Failure",
+    "الأجهزة الطبية": "Medical Equipment Failure",
+    "الفواتير والحسابات المالية": "Billing",
+    "الفواتير": "Billing",
+}
 
 
 SYSTEM_PROMPT = """
@@ -33,6 +50,9 @@ Rules:
 3. Base your decision only on the ticket description.
 4. Return valid JSON only.
 5. Confidence must be a number between 0 and 1.
+6. The "category" value must always be copied exactly from the available
+   categories above, in English, even if the ticket is written in another
+   language. Never translate it.
 
 Required JSON format:
 {
@@ -45,6 +65,24 @@ Required JSON format:
 
 class ClassificationError(Exception):
     """Raised when ticket classification fails."""
+
+
+def normalize_category(value: Any) -> Any:
+    """Map a model answer to an exact category name when it clearly is one."""
+
+    if not isinstance(value, str):
+        return value
+
+    cleaned = value.strip()
+
+    if cleaned in CATEGORIES:
+        return cleaned
+
+    for category in CATEGORIES:
+        if category.casefold() == cleaned.casefold():
+            return category
+
+    return CATEGORY_ALIASES.get(cleaned, cleaned)
 
 
 def classify_ticket(
@@ -69,6 +107,9 @@ def classify_ticket(
     if not description or not description.strip():
         raise ValueError("Ticket description cannot be empty.")
 
+    language = detect_language(description)
+    language_rule = free_text_instruction(language, 'the "reasoning" value')
+
     prompt = f"""
 Classify the following hospital IT support ticket.
 
@@ -76,26 +117,28 @@ Ticket description:
 {description}
 
 Return the classification in the required JSON format.
+{language_rule}
+The "category" value must stay in English, exactly as listed.
 """
 
     try:
         response = llm_client.generate(
             prompt=prompt,
             system_prompt=SYSTEM_PROMPT,
-            num_predict=256,
+            # Arabic needs many more tokens than English for the same text.
+            num_predict=512 if language == "ar" else 256,
+            json_mode=True,
         )
 
-        # Extract JSON even if the model wraps it in Markdown.
-        match = re.search(r"\{.*\}", response, re.DOTALL)
+        result = parse_model_json(response, value_key="category")
 
-        if not match:
+        if result is None:
             raise ClassificationError(
-                "The model did not return a valid JSON object."
+                "The model did not return a valid JSON object: "
+                f"{snippet(response)}"
             )
 
-        result = json.loads(match.group())
-
-        category = result.get("category")
+        category = normalize_category(result.get("category"))
         confidence = result.get("confidence")
         reasoning = result.get("reasoning")
 
@@ -127,7 +170,7 @@ Return the classification in the required JSON format.
     except ClassificationError:
         raise
 
-    except (json.JSONDecodeError, TypeError, AttributeError) as exc:
+    except (TypeError, AttributeError) as exc:
         raise ClassificationError(
             "Failed to parse the model classification response."
         ) from exc

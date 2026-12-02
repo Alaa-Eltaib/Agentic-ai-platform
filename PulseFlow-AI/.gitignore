@@ -1,4 +1,3 @@
-﻿
 # Python
 __pycache__/
 *.py[cod]
@@ -16,6 +15,7 @@ env/
 .env
 .env.*
 !.env.example
+!.env.docker.example
 
 # IDE
 .vscode/
@@ -56,6 +56,3 @@ data/processed/
 
 # Knowledge base vector database
 data/knowledge_base/processed/
-__pycache__/
-*.py[cod]
-!.env.docker.example
