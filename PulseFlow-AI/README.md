@@ -1,7 +1,9 @@
 # PulseFlow AI
 
-Hospital IT support ticket management backend built with FastAPI,
-SQLAlchemy and PostgreSQL.
+Hospital IT support ticket management with a primary React workspace backed by
+FastAPI, SQLAlchemy and PostgreSQL. Start with the [React quick start](../README.md#quick-start-react).
+The [legacy Streamlit interface](../README.md#legacy-interface-streamlit) runs
+independently against the same API.
 
 ## Implemented backend features
 
@@ -14,27 +16,16 @@ SQLAlchemy and PostgreSQL.
 - Ticket audit events.
 - Department, category and location lookup endpoints.
 
-AI workflow and human-review API integration are not yet complete.
+See the [project overview](../README.md#features) for the AI workflow and human review.
 
-## Run with Docker
+## Backend-only Docker commands
 
-Requirements: Git, Docker Desktop and Docker Compose.
+Run these commands from `PulseFlow-AI/` after setting up `.env` as shown in the
+[React quick start](../README.md#quick-start-react):
 
-1. Copy `.env.docker.example` to `.env.docker`.
-2. Replace the example database password and JWT secret.
-3. Ensure `DOCKER_DATABASE_URL` matches the database credentials.
-   Use `db` as the database hostname inside Docker.
-4. Generate a JWT secret:
-
-   ```powershell
-   python -c "import secrets; print(secrets.token_hex(64))"
-   ```
-
-5. Start the services:
-
-   ```powershell
-   docker compose --env-file .env.docker up -d --build
-   ```
+```sh
+docker compose up -d --build api ollama-pull
+```
 
 Database migrations run before the API starts.
 
@@ -44,29 +35,29 @@ Database migrations run before the API starts.
 
 Create the initial administrator interactively:
 
-```powershell
-docker compose --env-file .env.docker exec api python -m pulseflow.database.create_admin
+```sh
+docker compose exec api python -m pulseflow.database.create_admin
 ```
 
 View service status and logs:
 
-```powershell
-docker compose --env-file .env.docker ps -a
-docker compose --env-file .env.docker logs --tail 100 migrate api
+```sh
+docker compose ps -a
+docker compose logs --tail 100 migrate api
 ```
 
 Stop services while retaining database data:
 
-```powershell
-docker compose --env-file .env.docker down
+```sh
+docker compose down
 ```
 
 The Docker database is separate from an existing host PostgreSQL database.
 Existing host data is not copied automatically. Raw ticket datasets are
 not included in the image.
 
-Ollama runs separately on the host. Model downloads and knowledge-base
-ingestion are separate setup steps.
+Compose runs Ollama in a container. The `ollama-pull` service downloads the
+model; follow the quick start to ingest the knowledge base before testing AI suggestions.
 
 ## Tests
 
