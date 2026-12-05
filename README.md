@@ -4,7 +4,7 @@ IT support ticketing for hospitals, with AI suggestions that a human always revi
 
 A requester opens a ticket. An AI pipeline (running **locally**, no ticket data leaves your machine) suggests a **category**, a **priority** and a **first-step resolution** drawn from a knowledge base. A support specialist then **approves, corrects or rejects** the suggestion. Nothing changes on the ticket until a person decides, and every step is recorded.
 
-The AI answers in the language of the ticket: Arabic tickets get Arabic suggestions, English tickets get English ones. The web UI is in Arabic (RTL).
+The AI answers in the language of the ticket: Arabic tickets get Arabic suggestions, English tickets get English ones. The primary web interface is the [React workspace](PulseFlow-AI/frontend/README.md). The Arabic (RTL) Streamlit UI is available as a [legacy alternative](#legacy-interface-streamlit).
 
 > Status: working prototype (v0.1).
 
@@ -25,8 +25,10 @@ The AI answers in the language of the ticket: Arabic tickets get Arabic suggesti
 
 ```mermaid
 flowchart LR
-    U["Requester / Support / Admin"] --> W["Streamlit UI :8501"]
-    W -->|REST| A["FastAPI :8000"]
+    U["Requester / Support / Admin"] --> R["React workspace :5173 (primary)"]
+    U --> W["Streamlit UI :8501 (legacy)"]
+    R -->|Vite /api proxy| A["FastAPI :8000"]
+    W -->|REST| A
     A --> P[("PostgreSQL")]
     A -->|background task| G["LangGraph agents"]
     G --> O["Ollama (local LLM)"]
@@ -54,18 +56,19 @@ If a step fails, the failure is recorded on the analysis and the ticket is flagg
 | Database | PostgreSQL 16 |
 | AI | LangGraph, Ollama (`qwen2.5:3b` by default), sentence-transformers (multilingual embeddings) |
 | Knowledge base | ChromaDB (embedded) |
-| UI | Streamlit (Arabic, RTL) |
+| UI | React + Vite (primary); Streamlit (legacy, Arabic RTL) |
 | Packaging | Docker Compose |
 
 Python 3.11 or 3.12.
 
-## Quick start (Docker)
+## Quick start (React)
 
-Requirements: Docker Desktop (or Docker Engine with Compose v2) and about 10 GB of free disk space (images plus the language model).
+Requirements: Docker Desktop (or Docker Engine with Compose v2), Node.js 22.12+ (or Node.js 20.19+ in the 20.x series), npm, and about 10 GB of free disk space (images plus the language model).
 
-1. Create a `.env` file next to `docker-compose.yml`:
+1. From the repository root, enter the application directory and create a `.env` file next to `docker-compose.yml`:
 
    ```bash
+   cd PulseFlow-AI
    cp .env.example .env
    ```
 
@@ -78,13 +81,13 @@ Requirements: Docker Desktop (or Docker Engine with Compose v2) and about 10 GB 
      python -c "import secrets; print(secrets.token_urlsafe(48))"
      ```
 
-2. Start everything:
+2. Start FastAPI, PostgreSQL, and Ollama from `PulseFlow-AI/`. Compose runs migrations and seeds reference data before starting the API:
 
    ```bash
-   docker compose up -d --build
+   docker compose up -d --build api ollama-pull
    ```
 
-   The first build takes a while. The model (about 2 GB) is downloaded in the background by the `ollama-pull` service. Follow it with `docker compose logs -f ollama-pull` and wait for `success`.
+   Check [database health](http://127.0.0.1:8000/health/db) before signing in. The model (about 2 GB) downloads in the background; follow `docker compose logs -f ollama-pull` and wait for `success` before trying AI analysis.
 
 3. Create the first admin account:
 
@@ -103,38 +106,60 @@ Requirements: Docker Desktop (or Docker Engine with Compose v2) and about 10 GB 
 
    The first run downloads the embeddings model (about 120 MB).
 
-5. Open the app:
+5. In a second terminal, from the repository root, start the React workspace:
+
+   ```bash
+   cd PulseFlow-AI/frontend
+   npm ci
+   npm run dev
+   ```
+
+   Open **[React workspace](http://127.0.0.1:5173)** and sign in with the admin account. Vite forwards `/api` requests to FastAPI on port `8000`; no local CORS configuration is needed. See the [React frontend README](PulseFlow-AI/frontend/README.md) for build, testing, and deployment instructions.
 
    | Service | URL |
    |---|---|
-   | Web UI | http://localhost:8501 |
-   | API docs (Swagger) | http://localhost:8000/docs |
+   | React workspace | http://127.0.0.1:5173 |
+   | API docs (Swagger) | http://127.0.0.1:8000/docs |
    | PostgreSQL (from the host) | `localhost:5433` |
 
-6. Create more users from the API docs: click **Authorize** with the admin account, then call `POST /users` with the role `requester` or `support` (support users need a `department_id`, taken from `GET /departments`).
+6. In React, open **Users → Create user** to add a requester or a support user. Assign a department to the support user so they can see tickets routed there.
 
 ### Try it
 
-1. Sign in as admin, open **تذكرة جديدة** and describe a problem, for example "الإنترنت لا يعمل في قسم الأشعة منذ الصباح".
-2. The ticket page shows the AI suggestion after one to a few minutes (CPU inference is slow). Review it: approve, correct or reject.
+1. Sign in as admin, open **New ticket**, and describe a problem, for example “The label printer in Radiology is offline.”
+2. In the ticket’s **AI analysis** panel, use **Refresh** to check for the suggestion. CPU inference can take a few minutes. Once the suggestion is ready, approve, correct, or reject it.
 3. Assign the ticket to a department, sign in as a support user from that department and handle it.
 
 ### Running without Docker
 
 ```bash
+cd PulseFlow-AI
 python -m venv .venv
 # Windows: .venv\Scripts\Activate.ps1      Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 export PYTHONPATH=src
 alembic upgrade head
 python -m pulseflow.database.seed_reference_data
+python -m pulseflow.database.create_admin
 uvicorn pulseflow.api.main:app --reload
 ```
 
-You need a PostgreSQL database (set `DATABASE_URL` in `.env`) and an Ollama server with the model pulled (`ollama pull qwen2.5:3b`). The UI has its own requirements; use a separate virtual environment for it:
+Configure `PulseFlow-AI/.env` with your PostgreSQL `DATABASE_URL` and a `JWT_SECRET_KEY` first. For AI suggestions, run Ollama with the model pulled (`ollama pull qwen2.5:3b`) and follow the knowledge-base ingestion step using `python -m pulseflow.knowledge_base.run_ingestion` instead of Compose. Once the API is running on port `8000`, start React as in step 5 above.
+
+## Legacy interface (Streamlit)
+
+Streamlit can run on its own with the same backend. Follow steps 1–4 above to set up the backend and first admin account, then run this from `PulseFlow-AI/`:
 
 ```bash
-cd streamlit_app
+docker compose up -d --build web
+```
+
+Open [Streamlit](http://localhost:8501) and sign in with the same PulseFlow account. Streamlit runs independently of React and uses `http://api:8000` inside Compose.
+
+To run Streamlit without Docker, start the backend first, then use a separate Python virtual environment for the UI. From the repository root:
+
+```bash
+cd PulseFlow-AI/streamlit_app
 pip install -r requirements.txt
 streamlit run app.py        # expects the API on http://localhost:8000
 ```
@@ -151,7 +176,8 @@ streamlit run app.py        # expects the API on http://localhost:8000
 | `AI_ANALYSIS_ENABLED` | API | `false` turns the AI analysis off. |
 | `CORS_ALLOWED_ORIGINS` | API | Comma-separated browser origins allowed to call the API. `*` is refused. |
 | `APP_ENV` | API | With `production` and no `CORS_ALLOWED_ORIGINS`, CORS stays off. |
-| `PULSEFLOW_API_URL` | UI | Address of the API (compose sets `http://api:8000`). |
+| `PULSEFLOW_API_PROXY_TARGET` | React (Vite) | Local proxy target; defaults to `http://127.0.0.1:8000`. |
+| `PULSEFLOW_API_URL` | Streamlit | Address of the API (Compose sets `http://api:8000`). |
 
 The model, timeout and retries are in `configs/llm.yaml`.
 
@@ -179,7 +205,10 @@ Ticket status workflow: `Open` or `Assigned` → `In Progress` → `Resolved` �
 
 ## Project structure
 
+Application paths below are relative to `PulseFlow-AI/`.
+
 ```text
+frontend/          Primary React workspace
 src/pulseflow/
   api/             FastAPI routers, schemas, permissions, CORS
   agents/          LangGraph pipeline: classification, priority, safety, resolution,
@@ -189,7 +218,7 @@ src/pulseflow/
   database/        SQLAlchemy models, create_admin, seed_reference_data, ticket import
   core/            settings, security, logging
   data_engineering/ dataset cleaning and profiling utilities
-streamlit_app/     Arabic web UI (pulseflow_ui/: api client, views, labels)
+streamlit_app/     Legacy Arabic web UI (pulseflow_ui/: api client, views, labels)
 migrations/        Alembic migrations
 configs/           llm.yaml and other configuration
 data/knowledge_base/raw/documents/   Markdown documents used for retrieval
@@ -198,7 +227,10 @@ tests/             unit and integration tests
 
 ## Tests
 
+See the [React frontend README](PulseFlow-AI/frontend/README.md#build-and-serve) for frontend checks. For backend tests, run the following from the application directory:
+
 ```bash
+cd PulseFlow-AI
 pytest tests/unit -q
 ```
 
