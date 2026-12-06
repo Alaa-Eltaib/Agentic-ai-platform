@@ -214,6 +214,6 @@ pytest tests/integration -q
 - The current stack does not include HTTPS, login rate limiting, refresh tokens or automated database backups. Do not expose it to the internet as is.
 - Decide what patient data may be written in tickets before using real data.
 
-## License
-
-To be decided.
+## Sources
+Developed and integrated the AI pipeline for PulseFlow-AI, focusing on model training, optimization, and deployment to enhance system intelligence and automation
+[GitHub Repository](https://github.com/margret12344/PulseFlow-AI).
